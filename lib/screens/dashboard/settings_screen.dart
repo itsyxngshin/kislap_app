@@ -12,6 +12,8 @@ import '../../providers/settings_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../admin/admin_dashboard_shell.dart';
 
+typedef PeriodRecord = Map<String, dynamic>;
+
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
@@ -30,7 +32,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _isLoading = true;
   bool _isSaving = false;
 
-  List> _periods = [];
+  List<PeriodRecord> _periods = [];
   final List<String> _monthsEn = [
     'January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December',
@@ -82,7 +84,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     double resolvedTariff = 0.0;
     String resolvedHouseholdSize = _householdSize;
 
-    // 1. Always read local SQLite user_settings first (works offline & as fallback)
+    // 1. Read local SQLite user_settings first (works offline & as fallback)
     try {
       final localSettings = await db.query('user_settings', limit: 1);
       if (localSettings.isNotEmpty) {
@@ -143,7 +145,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
             final existingSettings =
                 await db.query('user_settings', where: 'id = 1');
-            final Map<String, dynamic> settingsData = {
+            final PeriodRecord settingsData = {
               'monthly_budget': resolvedBudget,
               'household_size': resolvedHouseholdSize,
               'language': ref.read(settingsProvider).language,
@@ -189,7 +191,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
 
     // 3. Load latest billing rate from recording_periods (with user_settings fallback)
-    List> periodData = [];
+    List<PeriodRecord> periodData = [];
     try {
       periodData =
           await db.query('recording_periods', orderBy: 'period_month DESC');
@@ -229,7 +231,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final user = Supabase.instance.client.auth.currentUser;
       final isPh = ref.read(settingsProvider).language == 'ph';
 
-      final Map<String, dynamic> settingsData = {
+      final PeriodRecord settingsData = {
         'monthly_budget': budget,
         'tariff_rate': tariff,
         'household_size': _householdSize,
@@ -420,7 +422,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               .map(
                                 (m) => DropdownMenuItem(
                                   value: m,
-                                  child: Text(m, style: TextStyle(color: textColor)),
+                                  child: Text(
+                                    m,
+                                    style: TextStyle(color: textColor),
+                                  ),
                                 ),
                               )
                               .toList(),
@@ -475,10 +480,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         final rate = double.tryParse(rateController.text);
                         if (rate == null || rate <= 0) return;
 
-                        int monthIndex =
-                            (isPh ? _monthsPh : _monthsEn).indexOf(selectedMonth) +
-                                1;
-                        String paddedMonth = monthIndex.toString().padLeft(2, '0');
+                        int monthIndex = (isPh ? _monthsPh : _monthsEn)
+                                .indexOf(selectedMonth) +
+                            1;
+                        String paddedMonth =
+                            monthIndex.toString().padLeft(2, '0');
                         String periodMonth = '$selectedYear-$paddedMonth-01';
                         int lastDay =
                             DateTime(selectedYear, monthIndex + 1, 0).day;
@@ -498,7 +504,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             conflictAlgorithm: ConflictAlgorithm.replace,
                           );
 
-                          final user = Supabase.instance.client.auth.currentUser;
+                          final user =
+                              Supabase.instance.client.auth.currentUser;
                           if (user != null) {
                             await Supabase.instance.client
                                 .from('recording_periods')
@@ -508,7 +515,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 'period_month': periodMonth,
                                 'period_name': '$selectedMonth $selectedYear',
                                 'start_date': periodMonth,
-                                'end_date': '$selectedYear-$paddedMonth-$lastDay',
+                                'end_date':
+                                    '$selectedYear-$paddedMonth-$lastDay',
                                 'billing_rate': rate,
                               },
                               onConflict: 'user_id, period_month',
@@ -706,8 +714,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             Expanded(
                               child: Text(
                                 isPh
-                                    ? 'Kung inilapat mo ang halaga mula noong ${_periods.first['period_name']} (₱${_periods.first['billing_rate'].toStringAsFixed(2)}/kWh) sa iyong kasalukuyang konsumo (${optimizedMonthlyKwh.toStringAsFixed(1)} kWh):'
-                                    : 'If you applied your rate from ${_periods.first['period_name']} (₱${_periods.first['billing_rate'].toStringAsFixed(2)}/kWh) to your current optimized setup (${optimizedMonthlyKwh.toStringAsFixed(1)} kWh):',
+                                    ? 'Kung inilapat mo ang halaga mula noong ${_periods.first['period_name']} (₱${(_periods.first['billing_rate'] as num).toStringAsFixed(2)}/kWh) sa iyong kasalukuyang konsumo (${optimizedMonthlyKwh.toStringAsFixed(1)} kWh):'
+                                    : 'If you applied your rate from ${_periods.first['period_name']} (₱${(_periods.first['billing_rate'] as num).toStringAsFixed(2)}/kWh) to your current optimized setup (${optimizedMonthlyKwh.toStringAsFixed(1)} kWh):',
                                 style: TextStyle(
                                   color: textColor.withOpacity(0.9),
                                   fontSize: 12,
@@ -726,7 +734,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                         ),
                         Text(
-                          '₱${(optimizedMonthlyKwh * _periods.first['billing_rate']).toStringAsFixed(2)}',
+                          '₱${(optimizedMonthlyKwh * (_periods.first['billing_rate'] as num).toDouble()).toStringAsFixed(2)}',
                           style: TextStyle(
                             color: textColor,
                             fontSize: 28,
@@ -1026,7 +1034,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               ],
                             ),
                             Text(
-                              '₱${period['billing_rate'].toStringAsFixed(2)}',
+                              '₱${(period['billing_rate'] as num).toStringAsFixed(2)}',
                               style: TextStyle(
                                 color: successColor,
                                 fontSize: 18,
@@ -1068,7 +1076,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       items: [
                         DropdownMenuItem(
                           value: 'en',
-                          child: Text('English', style: TextStyle(color: textColor)),
+                          child: Text(
+                            'English',
+                            style: TextStyle(color: textColor),
+                          ),
                         ),
                         DropdownMenuItem(
                           value: 'ph',
