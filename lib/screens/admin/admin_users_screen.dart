@@ -1,385 +1,335 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../theme/app_colors.dart';
-import '../../theme/app_theme.dart';
-import '../../widgets/custom_text_field.dart';
+import '../../providers/settings_provider.dart';
+import '../../models/household_characteristics.dart';
 
-class AdminUsersScreen extends StatefulWidget {
-  const AdminUsersScreen({super.key});
+class AdminUsersScreen extends ConsumerStatefulWidget {
+  /// Pass your fetched Supabase/SQLite user records (each containing user info,
+  /// household_size / household_kva, tariff_rate, and appliances list).
+  final List> users;
+
+  const AdminUsersScreen({
+    super.key,
+    required this.users,
+  });
 
   @override
-  State<AdminUsersScreen> createState() => _AdminUsersScreenState();
+  ConsumerState<AdminUsersScreen> createState() => _AdminUsersScreenState();
 }
 
-class _AdminUsersScreenState extends State<AdminUsersScreen> {
-  bool _isLoading = true;
-  List<dynamic> _users = [];
+class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
+  String _selectedCategory = 'all'; // 'all', 'small', 'medium', 'large'
   String _searchQuery = '';
 
-  @override
-  void initState() {
-    super.initState();
-    _fetchUsers();
+  String _getUserTier(Map<String, dynamic> user) {
+    return classifyHouseholdSize(
+      savedCategory: user['household_size']?.toString() ??
+          user['household_category']?.toString(),
+      kvaRating: (user['household_kva'] as num?)?.toDouble() ??
+          (user['total_kva'] as num?)?.toDouble(),
+    );
   }
 
-  Future<void> _fetchUsers() async {
-    setState(() => _isLoading = true);
-    try {
-      // THE FIX: Pointing to the new RPC that bundles budgets and appliances
-      final response = await Supabase.instance.client.rpc('get_all_users_admin_data');
-      if (mounted && response != null) {
-        setState(() {
-          _users = List.from(response);
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      debugPrint('Error fetching detailed user data: $e');
-      if (mounted) setState(() => _isLoading = false);
+  String _tierDisplayLabel(String tierId, bool isPh) {
+    switch (tierId) {
+      case 'small':
+        return isPh ? 'Small (3–9 kVA)' : 'Small (3–9 kVA)';
+      case 'medium':
+        return isPh ? 'Medium (10–24 kVA)' : 'Medium (10–24 kVA)';
+      case 'large':
+        return isPh ? 'Large (25–75 kVA)' : 'Large (25–75 kVA)';
+      default:
+        return isPh ? 'Lahat' : 'All';
     }
   }
 
-  /// SECURITY INTERCEPTOR: Forces the admin to re-enter their password before proceeding.
-  Future<void> _verifyAdminIdentity(String actionName, VoidCallback onVerified) async {
-    final passwordController = TextEditingController();
-    bool isVerifying = false;
-    String? errorMessage;
-
-    await showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) {
-          final surfaceColor = Theme.of(context).colorScheme.surface;
-          final textColor = Theme.of(context).colorScheme.onSurface;
-
-          return AlertDialog(
-            backgroundColor: surfaceColor,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-              side: BorderSide(color: AppColors.adminRed.withOpacity(0.5)),
-            ),
-            title: Row(
-              children: [
-                const Icon(Icons.security, color: AppColors.adminRed),
-                const SizedBox(width: 10),
-                Text('Security Check', style: TextStyle(color: textColor, fontWeight: FontWeight.bold, fontSize: 18)),
-              ],
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Enter your admin password to confirm this $actionName.', style: TextStyle(color: textColor.withOpacity(0.8), fontSize: 13)),
-                const SizedBox(height: 16),
-                CustomTextField(
-                  controller: passwordController,
-                  hint: 'Admin Password',
-                  icon: Icons.lock_outline,
-                  isPassword: true,
-                ),
-                if (errorMessage != null) ...[
-                  const SizedBox(height: 8),
-                  Text(errorMessage!, style: const TextStyle(color: AppColors.adminRed, fontSize: 12, fontWeight: FontWeight.bold)),
-                ]
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: isVerifying ? null : () => Navigator.pop(ctx),
-                child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
-              ),
-              FilledButton(
-                onPressed: isVerifying ? null : () async {
-                  setModalState(() {
-                    isVerifying = true;
-                    errorMessage = null;
-                  });
-                  try {
-                    final currentUser = Supabase.instance.client.auth.currentUser;
-                    if (currentUser?.email == null) throw 'Session invalid.';
-
-                    await Supabase.instance.client.auth.signInWithPassword(
-                      email: currentUser!.email!,
-                      password: passwordController.text,
-                    );
-
-                    if (mounted) {
-                      Navigator.pop(ctx);
-                      onVerified();
-                    }
-                  } catch (e) {
-                    setModalState(() {
-                      isVerifying = false;
-                      errorMessage = 'Incorrect password. Access denied.';
-                    });
-                  }
-                },
-                style: FilledButton.styleFrom(backgroundColor: AppColors.adminRed, foregroundColor: Colors.white),
-                child: isVerifying
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                  : const Text('Verify & Proceed'),
-              ),
-            ],
-          );
-        }
-      ),
-    );
-  }
-
-  void _showEditModal(Map<String, dynamic> user) {
-    final nameController = TextEditingController(text: user['full_name']);
-    int selectedRole = user['role_id'] ?? 1;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: Theme.of(context).colorScheme.surface,
-        title: Text('Edit User', style: TextStyle(color: Theme.of(context).colorScheme.onSurface)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CustomTextField(controller: nameController, hint: 'Full Name', icon: Icons.person_outline),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<int>(
-              value: selectedRole,
-              decoration: InputDecoration(
-                filled: true,
-                fillColor: Theme.of(context).colorScheme.onSurface.withOpacity(0.05),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-              ),
-              dropdownColor: Theme.of(context).colorScheme.surface,
-              items: [
-                DropdownMenuItem(value: 1, child: Text('Standard User', style: TextStyle(color: Theme.of(context).colorScheme.onSurface))),
-                const DropdownMenuItem(value: 2, child: Text('Administrator', style: TextStyle(color: AppColors.adminRed))),
-              ],
-              onChanged: (val) => selectedRole = val!,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel', style: TextStyle(color: Colors.grey))),
-          FilledButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _verifyAdminIdentity('Edit', () async {
-                try {
-                  await Supabase.instance.client.rpc('admin_edit_user', params: {
-                    'target_user_id': user['id'],
-                    'new_name': nameController.text.trim(),
-                    'new_role': selectedRole,
-                  });
-                  _fetchUsers();
-                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('User updated successfully.'), backgroundColor: Colors.green));
-                } catch (e) {
-                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Edit failed: $e'), backgroundColor: AppColors.adminRed));
-                }
-              });
-            },
-            style: FilledButton.styleFrom(backgroundColor: Colors.blueAccent),
-            child: const Text('Save Changes'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _confirmDelete(Map<String, dynamic> user) {
-    _verifyAdminIdentity('Deletion', () async {
-      try {
-        await Supabase.instance.client.rpc('admin_delete_user', params: {
-          'target_user_id': user['id']
-        });
-        _fetchUsers();
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('User permanently deleted.'), backgroundColor: Colors.green));
-      } catch (e) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Deletion failed: $e'), backgroundColor: AppColors.adminRed));
-      }
-    });
+  Color _tierBadgeColor(String tierId) {
+    switch (tierId) {
+      case 'small':
+        return Colors.tealAccent.shade400;
+      case 'medium':
+        return AppColors.appYellow;
+      case 'large':
+        return Colors.orangeAccent;
+      default:
+        return AppColors.appYellow;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isPh = ref.watch(settingsProvider).language == 'ph';
     final textColor = Theme.of(context).colorScheme.onSurface;
     final hintColor = textColor.withOpacity(0.6);
     final surfaceColor = Theme.of(context).colorScheme.surface;
 
-    final filteredUsers = _users.where((u) {
-      final search = _searchQuery.toLowerCase();
-      final name = (u['full_name'] ?? '').toString().toLowerCase();
-      final email = (u['email'] ?? '').toString().toLowerCase();
-      return name.contains(search) || email.contains(search);
+    // Count users per household tier
+    final int allCount = widget.users.length;
+    final int smallCount =
+        widget.users.where((u) => _getUserTier(u) == 'small').length;
+    final int mediumCount =
+        widget.users.where((u) => _getUserTier(u) == 'medium').length;
+    final int largeCount =
+        widget.users.where((u) => _getUserTier(u) == 'large').length;
+
+    // Filter by selected category tab and search text
+    final filteredUsers = widget.users.where((user) {
+      final tier = _getUserTier(user);
+      final matchesCategory =
+          _selectedCategory == 'all' || tier == _selectedCategory;
+      final name = (user['full_name'] ?? user['email'] ?? '')
+          .toString()
+          .toLowerCase();
+      final matchesSearch =
+          _searchQuery.isEmpty || name.contains(_searchQuery.toLowerCase());
+      return matchesCategory && matchesSearch;
     }).toList();
 
-    return Container(
-      decoration: AppTheme.globalBackground(context),
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: const BackButton(),
-          title: Text('User Management', style: TextStyle(color: textColor, fontWeight: FontWeight.bold)),
-        ),
-        body: Column(
+    final tabs = [
+      {'id': 'all', 'label': '${isPh ? 'Lahat' : 'All'} ($allCount)'},
+      {'id': 'small', 'label': 'Small ($smallCount)'},
+      {'id': 'medium', 'label': 'Medium ($mediumCount)'},
+      {'id': 'large', 'label': 'Large ($largeCount)'},
+    ];
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.all(20.0),
-              child: TextField(
-                onChanged: (val) => setState(() => _searchQuery = val),
-                style: TextStyle(color: textColor),
-                decoration: InputDecoration(
-                  hintText: 'Search by name or email...',
-                  hintStyle: TextStyle(color: hintColor),
-                  prefixIcon: Icon(Icons.search, color: hintColor),
-                  filled: true,
-                  fillColor: surfaceColor.withOpacity(0.5),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-                ),
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isPh ? 'Mga Nakarehistrong User' : 'Registered Users',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                      color: textColor,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    onChanged: (val) => setState(() => _searchQuery = val),
+                    style: TextStyle(color: textColor, fontSize: 14),
+                    decoration: InputDecoration(
+                      hintText: isPh
+                          ? 'Maghanap ng pangalan o email...'
+                          : 'Search user name or email...',
+                      hintStyle: TextStyle(color: hintColor, fontSize: 13),
+                      prefixIcon: Icon(Icons.search, color: hintColor, size: 20),
+                      filled: true,
+                      fillColor: surfaceColor.withOpacity(0.5),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
+
+            // Household Classification Tabs (Same pattern as Appliances Tab)
+            SizedBox(
+              height: 42,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                itemCount: tabs.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (context, index) {
+                  final tab = tabs[index];
+                  final isSelected = _selectedCategory == tab['id'];
+                  return ChoiceChip(
+                    label: Text(
+                      tab['label']!,
+                      style: TextStyle(
+                        color: isSelected ? Colors.black87 : textColor,
+                        fontWeight:
+                            isSelected ? FontWeight.bold : FontWeight.w500,
+                        fontSize: 12,
+                      ),
+                    ),
+                    selected: isSelected,
+                    selectedColor: AppColors.appYellow,
+                    backgroundColor: surfaceColor.withOpacity(0.5),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                      side: BorderSide(
+                        color: isSelected
+                            ? AppColors.appYellow
+                            : textColor.withOpacity(0.1),
+                      ),
+                    ),
+                    onSelected: (_) =>
+                        setState(() => _selectedCategory = tab['id']!),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Filtered User List with Expandable Appliance & Billing Drawer
             Expanded(
-              child: _isLoading
-                  ? const Center(child: CircularProgressIndicator(color: Colors.blueAccent))
-                  : filteredUsers.isEmpty
-                      ? Center(child: Text('No users found.', style: TextStyle(color: hintColor)))
-                      : ListView.builder(
-                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                          itemCount: filteredUsers.length,
-                          itemBuilder: (context, index) {
-                            final user = filteredUsers[index];
-                            final bool isAdmin = user['role_id'] == 2;
-                            final double monthlyBudget = (user['monthly_budget'] as num?)?.toDouble() ?? 0.0;
-                            final List appliances = user['appliances'] ?? [];
+              child: filteredUsers.isEmpty
+                  ? Center(
+                      child: Text(
+                        isPh
+                            ? 'Walang nahanap na user sa kategoryang ito.'
+                            : 'No users found in this household category.',
+                        style: TextStyle(color: hintColor, fontSize: 14),
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(24, 4, 24, 120),
+                      itemCount: filteredUsers.length,
+                      itemBuilder: (context, index) {
+                        final user = filteredUsers[index];
+                        final tierId = _getUserTier(user);
+                        final badgeColor = _tierBadgeColor(tierId);
+                        final appliances =
+                            (user['appliances'] as List<dynamic>?) ?? [];
+                        final double tariffRate =
+                            (user['tariff_rate'] as num?)?.toDouble() ?? 12.35;
 
-                            // Calculate cumulative user metrics
-                            double totalDailyKwh = 0.0;
-                            for (var app in appliances) {
-                              final watts = (app['watts'] as num?)?.toDouble() ?? 0.0;
-                              final qty = (app['quantity'] as num?)?.toInt() ?? 1;
-                              final hours = (app['hours_per_day'] as num?)?.toDouble() ?? 0.0;
-                              totalDailyKwh += ((watts * qty) / 1000) * hours;
-                            }
-
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: 16),
-                              decoration: BoxDecoration(
-                                color: surfaceColor.withOpacity(0.6),
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: isAdmin
-                                      ? AppColors.adminRed.withOpacity(0.4)
-                                      : (isDark ? Colors.white12 : Colors.black.withOpacity(0.05)),
-                                ),
-                              ),
-                              child: Theme(
-                                // Removes the default border lines from ExpansionTile
-                                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-                                child: ExpansionTile(
-                                  iconColor: hintColor,
-                                  collapsedIconColor: hintColor,
-                                  tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                                  title: Row(
-                                    children: [
-                                      CircleAvatar(
-                                        backgroundColor: isAdmin ? AppColors.adminRed.withOpacity(0.2) : Colors.blueAccent.withOpacity(0.2),
-                                        child: Icon(isAdmin ? Icons.admin_panel_settings : Icons.person, color: isAdmin ? AppColors.adminRed : Colors.blueAccent),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text(user['full_name'] ?? 'Unknown', style: TextStyle(color: textColor, fontSize: 15, fontWeight: FontWeight.bold)),
-                                            Text(user['email'] ?? 'No Email', style: TextStyle(color: hintColor, fontSize: 12)),
-                                          ],
-                                        ),
-                                      ),
-                                      PopupMenuButton<String>(
-                                        icon: Icon(Icons.more_vert, color: hintColor),
-                                        color: surfaceColor,
-                                        onSelected: (val) {
-                                          if (val == 'edit') _showEditModal(user);
-                                          if (val == 'delete') _confirmDelete(user);
-                                        },
-                                        itemBuilder: (context) => [
-                                          PopupMenuItem(value: 'edit', child: Row(children: [const Icon(Icons.edit, size: 18, color: Colors.blueAccent), const SizedBox(width: 8), Text('Edit Details', style: TextStyle(color: textColor))])),
-                                          const PopupMenuItem(value: 'delete', child: Row(children: [Icon(Icons.delete_forever, size: 18, color: AppColors.adminRed), SizedBox(width: 8), Text('Delete User', style: TextStyle(color: AppColors.adminRed))])),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                  children: [
-                                    Padding(
-                                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                            children: [
-                                              _buildMetricBadge('Budget Limit', '₱${monthlyBudget.toStringAsFixed(0)}', isDark ? Colors.greenAccent : Colors.green.shade700, isDark, textColor),
-                                              _buildMetricBadge('Total Draw', '${totalDailyKwh.toStringAsFixed(1)} kWh/day', AppColors.appYellow, isDark, textColor),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 20),
-                                          Text('APPLIANCE BREAKDOWN', style: TextStyle(color: hintColor, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
-                                          const SizedBox(height: 12),
-                                          if (appliances.isEmpty)
-                                            Container(
-                                              padding: const EdgeInsets.all(12),
-                                              decoration: BoxDecoration(color: isDark ? Colors.white10 : Colors.black.withOpacity(0.05), borderRadius: BorderRadius.circular(8)),
-                                              child: Text('No appliances recorded for this user.', style: TextStyle(color: hintColor, fontSize: 12)),
-                                            )
-                                          else
-                                            ...appliances.map((app) {
-                                              final watts = (app['watts'] as num?)?.toDouble() ?? 0.0;
-                                              final qty = (app['quantity'] as num?)?.toInt() ?? 1;
-                                              final hours = (app['hours_per_day'] as num?)?.toDouble() ?? 0.0;
-                                              final kwh = ((watts * qty) / 1000) * hours;
-
-                                              return Padding(
-                                                padding: const EdgeInsets.only(bottom: 10.0),
-                                                child: Row(
-                                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                                  children: [
-                                                    Expanded(
-                                                      child: Text('${app['name']} (x$qty)', style: TextStyle(color: textColor.withOpacity(0.8), fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
-                                                    ),
-                                                    Text('${kwh.toStringAsFixed(2)} kWh', style: TextStyle(color: textColor, fontSize: 13, fontWeight: FontWeight.bold)),
-                                                  ],
-                                                ),
-                                              );
-                                            }),
-                                        ],
-                                      ),
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: surfaceColor.withOpacity(0.55),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: textColor.withOpacity(0.08),
+                            ),
+                          ),
+                          child: ExpansionTile(
+                            tilePadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 6,
+                            ),
+                            childrenPadding: const EdgeInsets.fromLTRB(
+                              16,
+                              0,
+                              16,
+                              16,
+                            ),
+                            iconColor: AppColors.appYellow,
+                            collapsedIconColor: hintColor,
+                            title: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    user['full_name']?.toString() ??
+                                        user['email']?.toString() ??
+                                        'User',
+                                    style: TextStyle(
+                                      color: textColor,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.bold,
                                     ),
-                                  ],
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: badgeColor.withOpacity(0.18),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: badgeColor.withOpacity(0.5),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    _tierDisplayLabel(tierId, isPh),
+                                    style: TextStyle(
+                                      color: badgeColor,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            subtitle: Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                '${user['email'] ?? ''} • ₱${tariffRate.toStringAsFixed(2)}/kWh • ${appliances.length} ${isPh ? 'gamit' : 'items'}',
+                                style: TextStyle(
+                                  color: hintColor,
+                                  fontSize: 12,
                                 ),
                               ),
-                            );
-                          },
-                        ),
+                            ),
+                            children: [
+                              Divider(color: hintColor.withOpacity(0.15)),
+                              if (appliances.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 8,
+                                  ),
+                                  child: Text(
+                                    isPh
+                                        ? 'Wala pang naka-sync na appliances.'
+                                        : 'No synced appliances recorded.',
+                                    style: TextStyle(
+                                      color: hintColor,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                )
+                              else
+                                ...appliances.map((app) {
+                                  final appName = app['custom_name'] ??
+                                      app['appliance_name'] ??
+                                      'Appliance';
+                                  final watts = app['preset_wattage'] ?? 0;
+                                  final qty = app['quantity'] ?? 1;
+                                  final hrs = app['user_assigned_hours'] ?? 0;
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            '$appName (x$qty)',
+                                            style: TextStyle(
+                                              color: textColor,
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        ),
+                                        Text(
+                                          '${watts}W • ${hrs}h/day',
+                                          style: TextStyle(
+                                            color: hintColor,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
             ),
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildMetricBadge(String label, String value, Color color, bool isDark, Color textColor) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: TextStyle(color: textColor.withOpacity(0.6), fontSize: 11)),
-        const SizedBox(height: 4),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(color: color.withOpacity(0.15), borderRadius: BorderRadius.circular(8)),
-          child: Text(value, style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.bold)),
-        ),
-      ],
     );
   }
 }
