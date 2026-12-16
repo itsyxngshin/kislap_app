@@ -59,6 +59,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     super.dispose();
   }
 
+  String _normalizeHouseholdSize(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return 'Small';
+    final normalized = raw.trim().toLowerCase();
+    if (normalized.startsWith('med')) return 'Medium';
+    if (normalized.startsWith('large')) return 'Large';
+    return 'Small';
+  }
+
   String _getPreviousBillingMonth(bool isPh) {
     final now = DateTime.now();
     int prevMonth = now.month - 1;
@@ -97,7 +105,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         }
         if (row['household_size'] != null &&
             row['household_size'].toString().trim().isNotEmpty) {
-          resolvedHouseholdSize = row['household_size'].toString();
+          resolvedHouseholdSize =
+              _normalizeHouseholdSize(row['household_size'].toString());
         }
       }
     } catch (e) {
@@ -133,7 +142,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
           if (profileData['household_size'] != null &&
               profileData['household_size'].toString().trim().isNotEmpty) {
-            resolvedHouseholdSize = profileData['household_size'].toString();
+            resolvedHouseholdSize =
+                _normalizeHouseholdSize(profileData['household_size'].toString());
           }
 
           final double cloudBudget = profileData['monthly_budget'] != null
@@ -325,9 +335,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     try {
       final db = await DatabaseHelper.instance.database;
-      await db.delete('user_inventory');
-      await db.delete('recording_periods');
-      await db.delete('user_settings');
+      await db.delete('user_appliances').catchError((_) => 0);
+      await db.delete('user_inventory').catchError((_) => 0);
+      await db.delete('recording_periods').catchError((_) => 0);
+      await db.delete('user_settings').catchError((_) => 0);
     } catch (e) {
       debugPrint('Error wiping local DB: $e');
     }
@@ -863,7 +874,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
                 const SizedBox(height: 35),
 
-                // 4. Classification
+                // 4. Household Classification (Updated kVA Ranges + Sample Appliance Setups)
                 Text(
                   isPh ? 'URI NG BAHAYAN' : 'HOUSEHOLD CLASSIFICATION',
                   style: TextStyle(
@@ -884,35 +895,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   child: Column(
                     children: [
                       _buildRadioOption(
-                        'Small (0 - 5 kVA)',
+                        'Small (3 - 9 kVA)',
                         'Small',
                         isPh
-                            ? 'Basic na gamit lamang: Fan, TV, ilaw, atbp.'
-                            : 'Basic appliances only. Fans, TV, fridge, etc.',
+                            ? 'Basic na gamit sa bahay: LED lights, electric fans, 1 refrigerator, TV, Wi-Fi router, rice cooker, at hanggang 1 window/inverter AC (0.5–1.0 HP).'
+                            : 'Basic residential load: LED lighting, electric fans, 1 refrigerator, TV, Wi-Fi router, rice cooker, and up to 1 window/inverter AC (0.5–1.0 HP).',
                         textColor,
                         hintColor,
                       ),
                       _buildRadioOption(
-                        'Medium (6 - 15 kVA)',
+                        'Medium (10 - 24 kVA)',
                         'Medium',
                         isPh
-                            ? 'Pangkaraniwang bahay. May 1-2 aircon, ref, atbp.'
-                            : 'Standard home. 1-2 air conditioners, fridge, etc.',
+                            ? 'Multi-room na bahay: 2–3 inverter/split AC (1.0–1.5 HP), refrigerator, washing machine, microwave, induction cooker, TV/gaming setup, at 1 single-point water heater.'
+                            : 'Standard multi-room home: 2–3 inverter/split ACs (1.0–1.5 HP), refrigerator, washing machine, microwave, induction cooker, entertainment setup, and 1 single-point water heater.',
                         textColor,
                         hintColor,
                       ),
                       _buildRadioOption(
-                        'Large (16 - 25 kVA)',
+                        'Large (25 - 75 kVA)',
                         'Large',
                         isPh
-                            ? 'Malakas na konsumo: Maraming aircon at appliances.'
-                            : 'Heavy usage. Multiple ACs, large appliances.',
+                            ? 'Malaking konsumo: Maraming split-type AC (1.5–2.0 HP), multipoint/pump water heater, built-in oven at induction cooktop, clothes dryer, water pump, at home EV charger.'
+                            : 'High-demand residence: Multiple split-type ACs (1.5–2.0 HP), multipoint/pump water heaters, built-in electric oven & induction cooktop, clothes dryer, water pump, and home EV charger.',
                         textColor,
                         hintColor,
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(height: 14),
+
+                // PEC 2017 List of Appliance Ratings Reference Note
+                _buildPecReferenceCard(surfaceColor, textColor, hintColor, isPh),
                 const SizedBox(height: 24),
 
                 SizedBox(
@@ -1218,6 +1233,61 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  Widget _buildPecReferenceCard(
+    Color surfaceColor,
+    Color textColor,
+    Color hintColor,
+    bool isPh,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: surfaceColor.withOpacity(0.55),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.appYellow.withOpacity(0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.verified_outlined,
+            color: AppColors.appYellow,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isPh
+                      ? 'Batayan ng Datos: PEC 2017'
+                      : 'Standard Reference: PEC 2017',
+                  style: TextStyle(
+                    color: textColor,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  isPh
+                      ? 'Ang mga preset wattage, range slider, at kVA classification ng mga gamit sa app na ito ay nakabatay sa Philippine Electrical Code (PEC) 2017 List of Appliance Ratings.'
+                      : 'Appliance wattage presets, operating ranges, and household kVA classifications provided in this app are based on the Philippine Electrical Code (PEC) 2017 List of Appliance Ratings.',
+                  style: TextStyle(
+                    color: hintColor,
+                    fontSize: 12,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildRadioOption(
     String title,
     String value,
@@ -1266,9 +1336,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  Text(
-                    description,
-                    style: TextStyle(color: hintColor, fontSize: 11, height: 1.4),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Icon(
+                          Icons.subdirectory_arrow_right_rounded,
+                          size: 15,
+                          color: isSelected ? AppColors.appYellow : hintColor,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          description,
+                          style: TextStyle(
+                            color: hintColor,
+                            fontSize: 11,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

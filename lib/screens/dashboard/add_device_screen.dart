@@ -9,6 +9,8 @@ import '../../services/database_helper.dart';
 import '../../providers/inventory_provider.dart';
 import '../../providers/settings_provider.dart';
 
+typedef PresetRecord = Map<String, dynamic>;
+
 enum ApplianceInputMode { preset, slider, free }
 
 class AddDeviceScreen extends ConsumerStatefulWidget {
@@ -23,9 +25,9 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
   final TextEditingController _customWattageController = TextEditingController();
 
   ApplianceInputMode _currentMode = ApplianceInputMode.preset;
-  Map<String, dynamic>? _selectedPreset;
+  PresetRecord? _selectedPreset;
 
-  List<Map<String, dynamic>> _presets = [];
+  List<PresetRecord> _presets = [];
   List<String> _categories = [];
   String? _selectedCategory;
 
@@ -33,6 +35,7 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
   bool _isSaving = false;
   int _quantity = 1;
   double _sliderWattage = 0.0;
+  double _minSliderWattage = 0.0;
   double _maxSliderWattage = 2000.0;
 
   int _selectedHours = 1;
@@ -52,7 +55,7 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
   }
 
   Future<void> _loadPresets() async {
-    List<Map<String, dynamic>> finalData = [];
+    List<PresetRecord> finalData = [];
 
     try {
       final supabaseData = await Supabase.instance.client
@@ -62,7 +65,7 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
           .order('appliance_name', ascending: true);
 
       if (supabaseData.isNotEmpty) {
-        finalData = List<Map<String, dynamic>>.from(supabaseData);
+        finalData = List<PresetRecord>.from(supabaseData);
         final db = await DatabaseHelper.instance.database;
         Batch batch = db.batch();
         batch.delete('appliance_presets');
@@ -89,7 +92,7 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
       try {
         final db = await DatabaseHelper.instance.database;
         final localData = await db.query('appliance_presets', orderBy: 'category, appliance_name');
-        if (localData.isNotEmpty) finalData = List<Map<String, dynamic>>.from(localData);
+        if (localData.isNotEmpty) finalData = List<PresetRecord>.from(localData);
       } catch (_) {}
     }
 
@@ -105,16 +108,24 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
     }
   }
 
-  void _onPresetSelected(Map<String, dynamic>? preset) {
+  void _onPresetSelected(PresetRecord? preset) {
     setState(() {
       _selectedPreset = preset;
       if (preset != null) {
-        if (_customNameController.text.isEmpty) _customNameController.text = preset['appliance_name'];
+        if (_customNameController.text.isEmpty) {
+          _customNameController.text = preset['appliance_name'];
+        }
         final double baseWattage = (preset['preset_wattage'] as num).toDouble();
-        _maxSliderWattage = preset.containsKey('max_wattage')
+        final double rawMin = preset.containsKey('min_wattage') && preset['min_wattage'] != null
+            ? (preset['min_wattage'] as num).toDouble()
+            : 0.0;
+        final double rawMax = preset.containsKey('max_wattage') && preset['max_wattage'] != null
             ? (preset['max_wattage'] as num).toDouble()
             : baseWattage * 2.0;
-        _sliderWattage = baseWattage;
+
+        _minSliderWattage = rawMin <= rawMax ? rawMin : 0.0;
+        _maxSliderWattage = rawMax >= _minSliderWattage ? rawMax : _minSliderWattage;
+        _sliderWattage = baseWattage.clamp(_minSliderWattage, _maxSliderWattage);
       }
     });
   }
@@ -142,7 +153,11 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
               ),
               Expanded(
                 child: CupertinoTheme(
-                  data: CupertinoThemeData(textTheme: CupertinoTextThemeData(pickerTextStyle: TextStyle(color: textColor, fontSize: 20))),
+                  data: CupertinoThemeData(
+                    textTheme: CupertinoTextThemeData(
+                      pickerTextStyle: TextStyle(color: textColor, fontSize: 20),
+                    ),
+                  ),
                   child: CupertinoTimerPicker(
                     mode: CupertinoTimerPickerMode.hm,
                     initialTimerDuration: Duration(hours: _selectedHours, minutes: _selectedMinutes),
@@ -220,8 +235,8 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
           title: Text(isPh ? 'Paano I-record?' : 'How to Record?', style: const TextStyle(fontWeight: FontWeight.bold)),
           content: Text(
             isPh
-              ? 'Mayroon kang $_quantity na $baseName. Gusto mo ba itong i-record bilang isang grupo o hiwa-hiwalay?'
-              : 'You are adding $_quantity units of $baseName. Do you want to group them together or track them separately?',
+                ? 'Mayroon kang $_quantity na $baseName. Gusto mo ba itong i-record bilang isang grupo o hiwa-hiwalay?'
+                : 'You are adding $_quantity units of $baseName. Do you want to group them together or track them separately?',
             style: TextStyle(height: 1.4, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.8)),
           ),
           actions: [
@@ -241,14 +256,13 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
               child: Text(isPh ? 'Isang Grupo' : 'Grouped', style: const TextStyle(fontWeight: FontWeight.bold)),
             ),
           ],
-        )
+        ),
       );
     } else {
       _performSave(separated: false, presetId: presetId, baseName: baseName, finalHours: finalHours, finalWattage: finalWattage);
     }
   }
 
-  // --- NEW: Extracted Execution Logic ---
   Future<void> _performSave({
     required bool separated,
     required int? presetId,
@@ -335,6 +349,7 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
 
     double h = _selectedHours + (_selectedMinutes / 60.0);
     double dailyKwh = (currentPreviewWattage * _quantity * h) / 1000;
+    final bool isFixedRange = _minSliderWattage >= _maxSliderWattage;
 
     return Container(
       decoration: AppTheme.globalBackground(context),
@@ -344,7 +359,10 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
           backgroundColor: Colors.transparent,
           elevation: 0,
           leading: IconButton(icon: Icon(Icons.close, color: textColor), onPressed: () => Navigator.pop(context)),
-          title: Text(isPh ? 'Magdagdag ng Gamit' : 'Add Appliance', style: TextStyle(color: textColor, fontWeight: FontWeight.bold, fontSize: 18, height: 1.2)),
+          title: Text(
+            isPh ? 'Magdagdag ng Gamit' : 'Add Appliance',
+            style: TextStyle(color: textColor, fontWeight: FontWeight.bold, fontSize: 18, height: 1.2),
+          ),
         ),
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(24.0),
@@ -366,7 +384,11 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 30),
+              const SizedBox(height: 14),
+
+              // PEC 2017 List of Appliance Ratings Disclaimer Banner
+              _buildPecDisclaimerBanner(surfaceColor, textColor, hintColor, isPh),
+              const SizedBox(height: 20),
 
               Container(
                 padding: const EdgeInsets.all(24),
@@ -387,7 +409,12 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
                         hint: Text(isPh ? 'Pumili ng kategorya...' : 'Select a category...', style: TextStyle(color: hintColor, fontSize: 13)),
                         value: _selectedCategory,
                         isExpanded: true,
-                        items: _categories.map((cat) => DropdownMenuItem<String>(value: cat, child: Text(cat, style: TextStyle(color: textColor, fontSize: 14), overflow: TextOverflow.ellipsis))).toList(),
+                        items: _categories
+                            .map((cat) => DropdownMenuItem<String>(
+                                  value: cat,
+                                  child: Text(cat, style: TextStyle(color: textColor, fontSize: 14), overflow: TextOverflow.ellipsis),
+                                ))
+                            .toList(),
                         onChanged: (val) {
                           setState(() {
                             _selectedCategory = val;
@@ -398,15 +425,24 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
                       ),
                       const SizedBox(height: 25),
 
-                      _buildSectionTitle(isPh ? '2. URI NG GAMIT' : '2. APPLIANCE TYPE'),
+                      _buildSectionTitle(isPh ? '2. URI NG GAMIT (PEC 2017)' : '2. APPLIANCE TYPE (PEC 2017)'),
                       const SizedBox(height: 10),
-                      DropdownButtonFormField<Map<String, dynamic>>(
+                      DropdownButtonFormField<PresetRecord>(
                         decoration: _inputDecoration(surfaceColor, hintColor, Icons.category_outlined),
                         dropdownColor: surfaceColor,
                         hint: Text(isPh ? 'Pumili sa listahan...' : 'Select from catalog...', style: TextStyle(color: hintColor, fontSize: 13)),
                         value: _selectedPreset,
                         isExpanded: true,
-                        items: filteredPresets.map((preset) => DropdownMenuItem<Map<String, dynamic>>(value: preset, child: Text('${preset['appliance_name']} (${preset['preset_wattage']}W)', style: TextStyle(color: textColor, fontSize: 14)))).toList(),
+                        items: filteredPresets
+                            .map((preset) => DropdownMenuItem<PresetRecord>(
+                                  value: preset,
+                                  child: Text(
+                                    '${preset['appliance_name']} (${preset['preset_wattage']}W)',
+                                    style: TextStyle(color: textColor, fontSize: 14),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ))
+                            .toList(),
                         onChanged: _onPresetSelected,
                       ),
                       const SizedBox(height: 25),
@@ -429,16 +465,16 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
                       ),
                       Slider(
                         value: _sliderWattage,
-                        min: 0,
-                        max: _maxSliderWattage,
+                        min: _minSliderWattage,
+                        max: isFixedRange ? _minSliderWattage + 1.0 : _maxSliderWattage,
                         activeColor: AppColors.appYellow,
                         inactiveColor: hintColor.withOpacity(0.2),
-                        onChanged: (val) => setState(() => _sliderWattage = val),
+                        onChanged: isFixedRange ? null : (val) => setState(() => _sliderWattage = val),
                       ),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('0W', style: TextStyle(color: hintColor, fontSize: 12)),
+                          Text('Min: ${_minSliderWattage.toStringAsFixed(0)}W', style: TextStyle(color: hintColor, fontSize: 12)),
                           Text('Max: ${_maxSliderWattage.toStringAsFixed(0)}W', style: TextStyle(color: hintColor, fontSize: 12)),
                         ],
                       ),
@@ -452,7 +488,11 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
                         controller: _customWattageController,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         style: TextStyle(color: textColor, fontSize: 16, fontWeight: FontWeight.bold),
-                        decoration: _inputDecoration(surfaceColor, hintColor, Icons.bolt).copyWith(hintText: isPh ? 'Halimbawa, 450' : 'e.g., 450', suffixText: 'Watts', suffixStyle: TextStyle(color: hintColor)),
+                        decoration: _inputDecoration(surfaceColor, hintColor, Icons.bolt).copyWith(
+                          hintText: isPh ? 'Halimbawa, 450' : 'e.g., 450',
+                          suffixText: 'Watts',
+                          suffixStyle: TextStyle(color: hintColor),
+                        ),
                         onChanged: (_) => setState(() {}),
                       ),
                       const SizedBox(height: 25),
@@ -463,7 +503,9 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
                     TextField(
                       controller: _customNameController,
                       style: TextStyle(color: textColor, fontSize: 16),
-                      decoration: _inputDecoration(surfaceColor, hintColor, Icons.label_outline).copyWith(hintText: isPh ? 'Halimbawa, AC sa Kwarto' : 'e.g., Master Bedroom AC'),
+                      decoration: _inputDecoration(surfaceColor, hintColor, Icons.label_outline).copyWith(
+                        hintText: isPh ? 'Halimbawa, AC sa Kwarto' : 'e.g., Master Bedroom AC',
+                      ),
                     ),
                     const SizedBox(height: 25),
 
@@ -472,7 +514,13 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
                     Row(
                       children: [
                         _buildQtyButton(Icons.remove, () => setState(() { if (_quantity > 1) _quantity--; })),
-                        Expanded(child: Text('$_quantity', textAlign: TextAlign.center, style: TextStyle(color: textColor, fontSize: 24, fontWeight: FontWeight.bold))),
+                        Expanded(
+                          child: Text(
+                            '$_quantity',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: textColor, fontSize: 24, fontWeight: FontWeight.bold),
+                          ),
+                        ),
                         _buildQtyButton(Icons.add, () => setState(() => _quantity++)),
                       ],
                     ),
@@ -489,7 +537,10 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
                           children: [
                             const Icon(Icons.schedule, color: Colors.greenAccent),
                             const SizedBox(width: 12),
-                            Text(isPh ? '$_selectedHours oras $_selectedMinutes min' : '$_selectedHours hrs $_selectedMinutes mins', style: TextStyle(color: textColor, fontSize: 16, fontWeight: FontWeight.bold)),
+                            Text(
+                              isPh ? '$_selectedHours oras $_selectedMinutes min' : '$_selectedHours hrs $_selectedMinutes mins',
+                              style: TextStyle(color: textColor, fontSize: 16, fontWeight: FontWeight.bold),
+                            ),
                             const Spacer(),
                             Icon(Icons.unfold_more, color: hintColor),
                           ],
@@ -511,7 +562,12 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(isPh ? 'Tinatayang Konsumo' : 'Estimated Consumption', style: TextStyle(color: hintColor, fontSize: 12)),
-                        Text(isPh ? '(${currentPreviewWattage.toStringAsFixed(0)}W × $_quantity piraso × ${h.toStringAsFixed(1)}h)' : '(${currentPreviewWattage.toStringAsFixed(0)}W × $_quantity units × ${h.toStringAsFixed(1)}h)', style: TextStyle(color: hintColor, fontSize: 10)),
+                        Text(
+                          isPh
+                              ? '(${currentPreviewWattage.toStringAsFixed(0)}W × $_quantity piraso × ${h.toStringAsFixed(1)}h)'
+                              : '(${currentPreviewWattage.toStringAsFixed(0)}W × $_quantity units × ${h.toStringAsFixed(1)}h)',
+                          style: TextStyle(color: hintColor, fontSize: 10),
+                        ),
                       ],
                     ),
                     Text('${dailyKwh.toStringAsFixed(2)} kWh/day', style: const TextStyle(color: Colors.greenAccent, fontSize: 16, fontWeight: FontWeight.bold)),
@@ -533,12 +589,54 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
                   ),
                   child: _isSaving
                       ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                      : Text(isPh ? 'Idagdag sa Imbentaryo' : 'Add to Inventory', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+                      : Text(
+                          isPh ? 'Idagdag sa Imbentaryo' : 'Add to Inventory',
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+                        ),
                 ),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildPecDisclaimerBanner(
+    Color surfaceColor,
+    Color textColor,
+    Color hintColor,
+    bool isPh,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: surfaceColor.withOpacity(0.55),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.appYellow.withOpacity(0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.info_outline_rounded,
+            color: AppColors.appYellow,
+            size: 18,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              isPh
+                  ? 'Paalala: Ang mga preset wattage at range slider sa app na ito ay nakabatay sa Philippine Electrical Code (PEC) 2017 List of Appliance Ratings.'
+                  : 'Note: Preset wattages and operating ranges provided in this app are based on the Philippine Electrical Code (PEC) 2017 List of Appliance Ratings.',
+              style: TextStyle(
+                color: hintColor,
+                fontSize: 11.5,
+                height: 1.4,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -551,7 +649,15 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 14),
           decoration: BoxDecoration(color: isSelected ? AppColors.appYellow : Colors.transparent, borderRadius: BorderRadius.circular(10)),
-          child: Text(label, textAlign: TextAlign.center, style: TextStyle(color: isSelected ? Colors.black87 : textColor, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal, fontSize: 14)),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: isSelected ? Colors.black87 : textColor,
+              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+              fontSize: 14,
+            ),
+          ),
         ),
       ),
     );
@@ -567,7 +673,11 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
       borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.appYellow.withOpacity(0.3))),
+        decoration: BoxDecoration(
+          color: Colors.black26,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.appYellow.withOpacity(0.3)),
+        ),
         child: Icon(icon, color: AppColors.appYellow),
       ),
     );
